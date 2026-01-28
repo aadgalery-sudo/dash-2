@@ -1,0 +1,1328 @@
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script>
+	// Bridge for Google Apps Script Communication
+	(function () {
+		// Deteksi apakah kita berjalan di dalam lingkungan asli Google Apps Script
+		const isGASPreview = window.location.hostname.includes('script.google.com') ||
+			window.location.hostname.includes('googleusercontent.com');
+
+		if (!isGASPreview) {
+			console.log('Environment: External Browser/Static Deployment');
+
+			window.google = window.google || {};
+			window.google.script = window.google.script || {};
+
+			window.google.script.run = {
+				_successHandler: null,
+				_failureHandler: null,
+
+				withSuccessHandler: function (handler) {
+					this._successHandler = handler;
+					return this;
+				},
+
+				withFailureHandler: function (handler) {
+					this._failureHandler = handler;
+					return this;
+				},
+
+				callFunction: function (functionName, ...args) {
+					const webAppUrl = localStorage.getItem('webAppUrl');
+
+					if (!webAppUrl) {
+						console.error('Web App URL not configured');
+						if (this._failureHandler) this._failureHandler(new Error('Web App URL not configured. Click Guide to set it up.'));
+						return;
+					}
+
+					const webAppToken = localStorage.getItem('webAppToken') || 'RAHASIA_DAPUR_PONSEL';
+
+					fetch(webAppUrl, {
+						method: 'POST',
+						mode: 'cors',
+						headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+						body: JSON.stringify({
+							function: functionName,
+							parameters: args,
+							token: webAppToken
+						})
+					})
+						.then(response => {
+							if (!response.ok) throw new Error('Network response was not ok');
+							return response.json();
+						})
+						.then(result => {
+							if (this._successHandler) this._successHandler(result);
+						})
+						.catch(error => {
+							console.error('GAS Script Call Failed:', error);
+							if (this._failureHandler) this._failureHandler(error);
+						});
+				}
+			};
+
+			// Proxy dynamic methods
+			const methods = [
+				'getData', 'saveMasterPlan', 'deleteMasterPlan',
+				'getSettings', 'updateSettings', 'getDashboardStats',
+				'getUserInfo', 'initializeSheets', 'getNextContentId'
+			];
+
+			methods.forEach(m => {
+				window.google.script.run[m] = function (...args) {
+					return this.callFunction(m, ...args);
+				}.bind(window.google.script.run);
+			});
+		} else {
+			console.log('Environment: Native Google Apps Script Context');
+		}
+	})();
+</script>
+<script>
+	const { createApp } = Vue;
+
+	const CONFIG = {
+		SHEETS: {
+			DATA: 'Data',
+			USERS: 'Users',
+			SETTINGS: 'Settings',
+			MASTER: 'Master_Plan'
+		}
+	};
+
+	createApp({
+		data() {
+			return {
+				mobileShow: false,
+				isSidebarCollapsed: false,
+				isDarkMode: false,
+				isLoading: false,
+				isSaving: false,
+				// Searchable Dropdown & Date Picker State
+				openedDropdown: null,
+				showFormDatePicker: false,
+				formPickerDate: new Date(),
+				searchQueries: {
+					format: '',
+					status: '',
+					editor: ''
+				},
+				filteredOptions: {
+					format: [],
+					status: [],
+					editor: []
+				},
+
+				showModal: false,
+				showConfirmDialog: false,
+				isEditing: false,
+				currentView: 'dashboard',
+				unreadCount: 3,
+				showDateRangeFilter: false,
+				showDatePicker: false,
+				user: {
+					name: 'Admin',
+					role: 'Admin'
+				},
+				filters: {
+					search: ''
+				},
+				// Pagination
+				currentPage: 1,
+				itemsPerPage: 25,
+				selectedStartDate: null,
+				selectedEndDate: null,
+				pickerStartDate: new Date(),
+				pickerEndDate: new Date(),
+				weekDays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+				// Dialog
+				confirmDialog: {
+					title: '',
+					message: '',
+					type: 'warning',
+					confirmText: 'Confirm',
+					cancelText: 'Cancel',
+					onConfirm: null
+				},
+				// Dynamic Island Toast
+				toast: {
+					show: false,
+					title: '',
+					message: '',
+					type: 'success',
+					timeout: null
+				},
+				dashboardStats: [
+					{ title: 'Revenue', value: '$45.2K', icon: 'fas fa-chart-line', change: 12.5, isPositive: true },
+					{ title: 'Orders', value: '1,234', icon: 'fas fa-shopping-cart', change: 8.2, isPositive: true },
+					{ title: 'Customers', value: '456', icon: 'fas fa-users', change: -3.1, isPositive: false },
+					{ title: 'Conversion', value: '3.24%', icon: 'fas fa-funnel', change: 5.7, isPositive: true },
+					{ title: 'Avg Order', value: '$156.3', icon: 'fas fa-wallet', change: 2.1, isPositive: true }
+				],
+				menuItems: [
+					{ id: 'dashboard', name: 'Dashboard', icon: 'fas fa-chart-pie', category: 'Overview' },
+					{ id: 'calendar', name: 'Calendar', icon: 'far fa-calendar-alt', category: 'Planning' },
+					{ id: 'ideation', name: 'Ideation', icon: 'fas fa-lightbulb', category: 'Planning' },
+					{ id: 'story', name: 'Story', icon: 'fab fa-instagram', category: 'Planning' },
+					{ id: 'master', name: 'Master Plan', icon: 'fas fa-tasks', category: 'Content' },
+					{ id: 'unboxing', name: 'Unboxing', icon: 'fas fa-box-open', category: 'Content' },
+					{ id: 'dist', name: 'Distribution', icon: 'fas fa-share-nodes', category: 'Content' },
+					{ id: 'promo', name: 'Promotions', icon: 'fas fa-bullhorn', category: 'Marketing' },
+					{ id: 'budgeting', name: 'Budgeting', icon: 'fas fa-wallet', category: 'Marketing' },
+					{ id: 'pricing', name: 'Pricing', icon: 'fas fa-calculator', category: 'Marketing' },
+					{ id: 'ads', name: 'Ads Report', icon: 'fas fa-chart-bar', category: 'Analytics' },
+					{ id: 'analytics', name: 'Analytics', icon: 'fas fa-chart-area', category: 'Analytics' },
+					{ id: 'settings', name: 'Settings', icon: 'fas fa-cog', category: 'System' }
+				],
+				masterData: [],
+				form: {
+					ID: null,
+					Judul: '',
+					Format_Konten: '',
+					Platforms: '',
+					Colab: '',
+					Editor: '',
+					Skrip: '',
+					Caption: '',
+					Status: '',
+					Tanggal_Rencana: '',
+					Link_Drive: '',
+					Distribution_Meta: '{}'
+				},
+				errors: {},
+				notifications: [],
+				charts: {},
+				settings: {
+					Format_Konten: [],
+					Platforms: [],
+					Colab: [],
+					Editor: [],
+					Status: [],
+					Tipe_Konten: [],
+					Kategori_Promo: []
+				},
+				newSettingInputs: {
+					Format_Konten: '',
+					Platforms: '',
+					Colab: '',
+					Editor: '',
+					Status: '',
+					Tipe_Konten: '',
+					Kategori_Promo: ''
+				},
+				isIdeationMode: false,
+				metaDetails: {},
+				// Deployment
+				showDeploymentWarning: false,
+				showDeploymentGuide: false,
+				webAppUrl: localStorage.getItem('webAppUrl') || '',
+				webAppToken: localStorage.getItem('webAppToken') || '',
+				showTokenField: false,
+				deploymentStatus: 'unknown'
+			};
+		},
+
+		computed: {
+			// Semua computed properties harus di sini, bukan di dalam methods
+			userInitials() {
+				return this.user.name.split(' ').map(n => n[0]).join('').toUpperCase();
+			},
+			currentPageTitle() {
+				const item = this.menuItems.find(i => i.id === this.currentView);
+				return item ? item.name : 'Dashboard';
+			},
+			groupedMenuItems() {
+				return this.menuItems.reduce((acc, item) => {
+					if (!acc[item.category]) acc[item.category] = [];
+					acc[item.category].push(item);
+					return acc;
+				}, {});
+			},
+			filteredMasterData() {
+				let data = this.masterData || [];
+
+				if (this.selectedStartDate && this.selectedEndDate) {
+					const start = new Date(this.selectedStartDate);
+					const end = new Date(this.selectedEndDate);
+					start.setHours(0, 0, 0, 0);
+					end.setHours(23, 59, 59, 999);
+
+					data = data.filter(item => {
+						if (!item.Tanggal_Rencana) return true;
+						const date = new Date(item.Tanggal_Rencana);
+						return date >= start && date <= end;
+					});
+				}
+
+				if (this.filters.search) {
+					const search = this.filters.search.toLowerCase();
+					data = data.filter(item => {
+						const judul = (item.Judul || item.title || '').toLowerCase();
+						const editor = (item.Editor || item.responsible || '').toLowerCase();
+						const id = (item.ID || '').toLowerCase();
+						return judul.includes(search) || editor.includes(search) || id.includes(search);
+					});
+				}
+
+				return data;
+			},
+			paginatedMasterData() {
+				const start = (this.currentPage - 1) * this.itemsPerPage;
+				const end = start + this.itemsPerPage;
+				return this.filteredMasterData.slice(start, end);
+			},
+			totalPages() {
+				return Math.ceil(this.filteredMasterData.length / this.itemsPerPage);
+			},
+			dateRangeLabel() {
+				if (!this.selectedStartDate || !this.selectedEndDate) {
+					return 'Select range';
+				}
+				return this.formatDateRangeDisplay(this.selectedStartDate, this.selectedEndDate);
+			},
+			isTodayRange() {
+				if (!this.selectedStartDate || !this.selectedEndDate) return false;
+				const today = new Date();
+				today.setHours(0, 0, 0, 0);
+				return this.isDateEqual(this.selectedStartDate, today) &&
+					this.isDateEqual(this.selectedEndDate, today);
+			},
+			isThisWeekRange() {
+				if (!this.selectedStartDate || !this.selectedEndDate) return false;
+				const today = new Date();
+				const startOfWeek = new Date(today);
+				startOfWeek.setDate(today.getDate() - today.getDay());
+				const endOfWeek = new Date(startOfWeek);
+				endOfWeek.setDate(startOfWeek.getDate() + 6);
+
+				return this.isDateEqual(this.selectedStartDate, startOfWeek) &&
+					this.isDateEqual(this.selectedEndDate, endOfWeek);
+			},
+			isThisMonthRange() {
+				if (!this.selectedStartDate || !this.selectedEndDate) return false;
+				const today = new Date();
+				const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+				const endOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+
+				return this.isDateEqual(this.selectedStartDate, startOfMonth) &&
+					this.isDateEqual(this.selectedEndDate, endOfMonth);
+			},
+			isDefaultPeriod() {
+				if (!this.selectedStartDate || !this.selectedEndDate) return false;
+				const startDay = this.selectedStartDate.getDate();
+				const endDay = this.selectedEndDate.getDate();
+				return startDay === 26 && endDay === 25;
+			}
+		},
+
+		methods: {
+			// ===== TOAST METHOD (Dynamic Island) =====
+			triggerToast(message, title = 'Notification', type = 'success') {
+				if (this.toast.timeout) clearTimeout(this.toast.timeout);
+				
+				this.toast.show = false;
+				
+				setTimeout(() => {
+					this.toast.title = title;
+					this.toast.message = message;
+					this.toast.type = type;
+					this.toast.show = true;
+					
+					this.toast.timeout = setTimeout(() => {
+						this.toast.show = false;
+					}, 4000);
+				}, 50);
+			},
+
+			// ===== SEARCHABLE DROPDOWN METHODS =====
+			toggleDropdown(field) {
+				if (this.openedDropdown === field) {
+					this.openedDropdown = null;
+				} else {
+					this.openedDropdown = field;
+					this.filterOptions(field);
+				}
+			},
+
+			openDropdown(field) {
+				this.openedDropdown = field;
+				this.filterOptions(field);
+			},
+
+			filterOptions(field) {
+				const query = (this.searchQueries[field] || '').toLowerCase();
+				let options = [];
+
+				switch(field) {
+					case 'format':
+						options = this.settings.Format_Konten || [];
+						break;
+					case 'status':
+						options = this.settings.Status || [];
+						break;
+					case 'editor':
+						options = this.settings.Editor || [];
+						break;
+				}
+
+				this.filteredOptions[field] = options.filter(opt => 
+					(opt || '').toLowerCase().includes(query)
+				);
+			},
+
+			selectOption(field, option) {
+				switch(field) {
+					case 'format':
+						this.form.Format_Konten = option;
+						break;
+					case 'status':
+						this.form.Status = option;
+						this.syncMetaDetails();
+						break;
+					case 'editor':
+						this.form.Editor = option;
+						break;
+				}
+				
+				this.searchQueries[field] = '';
+				this.openedDropdown = null;
+			},
+
+			// ===== DATE PICKER DROPDOWN METHODS =====
+			toggleFormDatePicker() {
+				this.showFormDatePicker = !this.showFormDatePicker;
+				if (this.showFormDatePicker) {
+					if (this.form.Tanggal_Rencana) {
+						this.formPickerDate = new Date(this.form.Tanggal_Rencana);
+					} else {
+						this.formPickerDate = new Date();
+					}
+				}
+			},
+
+			closeFormDatePicker() {
+				this.showFormDatePicker = false;
+			},
+
+			previousFormMonth() {
+				this.formPickerDate = new Date(
+					this.formPickerDate.getFullYear(),
+					this.formPickerDate.getMonth() - 1,
+					1
+				);
+			},
+
+			nextFormMonth() {
+				this.formPickerDate = new Date(
+					this.formPickerDate.getFullYear(),
+					this.formPickerDate.getMonth() + 1,
+					1
+				);
+			},
+
+			getFormCalendarWeeks() {
+				const year = this.formPickerDate.getFullYear();
+				const month = this.formPickerDate.getMonth();
+				const firstDay = new Date(year, month, 1);
+				const lastDay = new Date(year, month + 1, 0);
+				const prevLastDay = new Date(year, month, 0).getDate();
+				const today = new Date();
+				today.setHours(0, 0, 0, 0);
+
+				let days = [];
+				const startDate = firstDay.getDay();
+
+				// Previous month days
+				for (let i = startDate - 1; i >= 0; i--) {
+					const date = new Date(year, month - 1, prevLastDay - i);
+					days.push({
+						day: prevLastDay - i,
+						date: date,
+						dateStr: this.formatDateForInput(date),
+						isCurrentMonth: false,
+						isToday: false
+					});
+				}
+
+				// Current month days
+				for (let i = 1; i <= lastDay.getDate(); i++) {
+					const date = new Date(year, month, i);
+					const isToday = date.getTime() === today.getTime();
+					days.push({
+						day: i,
+						date: date,
+						dateStr: this.formatDateForInput(date),
+						isCurrentMonth: true,
+						isToday: isToday
+					});
+				}
+
+				// Next month days
+				let nextMonthDay = 1;
+				while (days.length % 7 !== 0) {
+					const date = new Date(year, month + 1, nextMonthDay);
+					days.push({
+						day: nextMonthDay,
+						date: date,
+						dateStr: this.formatDateForInput(date),
+						isCurrentMonth: false,
+						isToday: false
+					});
+					nextMonthDay++;
+				}
+
+				// Group into weeks
+				const weeks = [];
+				for (let i = 0; i < days.length; i += 7) {
+					weeks.push(days.slice(i, i + 7));
+				}
+
+				return weeks;
+			},
+
+			formatDateForInput(date) {
+				const year = date.getFullYear();
+				const month = String(date.getMonth() + 1).padStart(2, '0');
+				const day = String(date.getDate()).padStart(2, '0');
+				return `${year}-${month}-${day}`;
+			},
+
+
+
+			selectFormDate(dateStr) {
+				this.form.Tanggal_Rencana = dateStr;
+				this.closeFormDatePicker();
+			},
+
+			clearFormDate() {
+				this.form.Tanggal_Rencana = '';
+				this.closeFormDatePicker();
+			},
+			// ===== VIEW & THEME =====
+			setView(viewId) {
+				this.currentView = viewId;
+				this.mobileShow = false;
+				this.showDateRangeFilter = ['dashboard', 'master', 'analytics'].includes(viewId);
+				if (viewId === 'master') this.currentPage = 1;
+			},
+			toggleDarkMode() {
+				this.isDarkMode = !this.isDarkMode;
+				const htmlEl = document.documentElement;
+				htmlEl.setAttribute('data-theme', this.isDarkMode ? 'dark' : 'light');
+				if (this.isDarkMode) {
+					htmlEl.classList.add('dark');
+				} else {
+					htmlEl.classList.remove('dark');
+				}
+				localStorage.setItem('theme', this.isDarkMode ? 'dark' : 'light');
+			},
+			initTheme() {
+				const savedTheme = localStorage.getItem('theme');
+				if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+					this.isDarkMode = true;
+					document.documentElement.setAttribute('data-theme', 'dark');
+					document.documentElement.classList.add('dark');
+				}
+			},
+
+			// ===== DATE FORMATTING (Unified - Hapus duplikasi) =====
+			formatDateDisplay(date) {
+          if (!date) return 'Select';
+          return date.toLocaleDateString('en-GB', { 
+              day: '2-digit', 
+              month: 'short' 
+          });
+      },
+			formatDateRangeDisplay(start, end) {
+				const startStr = this.formatDateDisplay(start);
+				const endStr = this.formatDateDisplay(end);
+				return `${startStr} - ${endStr}`;
+			},
+			formatFullDate(date) {
+				if (!date) return '';
+				return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+			},
+			formatMonthYear(date) {
+				return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+			},
+			formatDate(dateStr) {
+				if (!dateStr) return '-';
+				return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+			},
+			calculateDayDifference(start, end) {
+				if (!start || !end) return 0;
+				const diffTime = Math.abs(end - start);
+				return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+			},
+
+			// --- Date Range Picker Methods ---
+			toggleDatePicker() {
+				this.showDatePicker = !this.showDatePicker;
+				if (this.showDatePicker) {
+					this.initDatePicker();
+				}
+			},
+
+			initDatePicker() {
+				const now = new Date();
+				this.pickerStartDate = new Date(now.getFullYear(), now.getMonth(), 1);
+				this.pickerEndDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+				
+				// Set default selection to current period
+				if (!this.selectedStartDate || !this.selectedEndDate) {
+					this.setQuickDate('period');
+				}
+			},
+
+			setQuickDate(rangeType) {
+				const now = new Date();
+				let start, end;
+				
+				switch(rangeType) {
+					case 'today':
+						start = new Date(now);
+						end = new Date(now);
+						break;
+					case 'week':
+						start = new Date(now);
+						start.setDate(now.getDate() - now.getDay());
+						end = new Date(start);
+						end.setDate(start.getDate() + 6);
+						break;
+					case 'month':
+						start = new Date(now.getFullYear(), now.getMonth(), 1);
+						end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+						break;
+					case 'period': // 26-25 period
+						const day = now.getDate();
+						if (day >= 26) {
+							start = new Date(now.getFullYear(), now.getMonth(), 26);
+							end = new Date(now.getFullYear(), now.getMonth() + 1, 25);
+						} else {
+							start = new Date(now.getFullYear(), now.getMonth() - 1, 26);
+							end = new Date(now.getFullYear(), now.getMonth(), 25);
+						}
+						break;
+					default:
+						return;
+				}
+				
+				this.selectedStartDate = start;
+				this.selectedEndDate = end;
+			},
+
+			handleDateClick(date) {
+				if (!this.selectedStartDate || (this.selectedStartDate && this.selectedEndDate)) {
+					// Start new selection
+					this.selectedStartDate = date;
+					this.selectedEndDate = null;
+				} else {
+					// Complete selection
+					if (date < this.selectedStartDate) {
+						this.selectedEndDate = this.selectedStartDate;
+						this.selectedStartDate = date;
+					} else {
+						this.selectedEndDate = date;
+					}
+				}
+			},
+
+			isDateInRange(date) {
+				if (!this.selectedStartDate || !this.selectedEndDate) return false;
+				return date >= this.selectedStartDate && date <= this.selectedEndDate;
+			},
+
+			isDateEqual(date1, date2) {
+				if (!date1 || !date2) return false;
+				return date1.toDateString() === date2.toDateString();
+			},
+
+			isCurrentMonth(date) {
+				if (!date) return false;
+				const now = new Date();
+				return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+			},
+
+			getCalendarDays(monthDate) {
+				const year = monthDate.getFullYear();
+				const month = monthDate.getMonth();
+				const firstDay = new Date(year, month, 1).getDay();
+				const daysInMonth = new Date(year, month + 1, 0).getDate();
+				
+				const days = [];
+				const today = new Date();
+				
+				// Previous month days
+				for (let i = 0; i < firstDay; i++) {
+					const prevDate = new Date(year, month, -i);
+					days.unshift({
+						day: prevDate.getDate(),
+						date: prevDate,
+						isCurrentMonth: false,
+						isToday: false
+					});
+				}
+				
+				// Current month days
+				for (let day = 1; day <= daysInMonth; day++) {
+					const date = new Date(year, month, day);
+					days.push({
+						day: day,
+						date: date,
+						isCurrentMonth: true,
+						isToday: date.toDateString() === today.toDateString()
+					});
+				}
+				
+				return days;
+			},
+
+			previousMonth() {
+				this.pickerStartDate = new Date(this.pickerStartDate.setMonth(this.pickerStartDate.getMonth() - 1));
+				this.pickerEndDate = new Date(this.pickerEndDate.setMonth(this.pickerEndDate.getMonth() - 1));
+			},
+
+			nextMonth() {
+				this.pickerStartDate = new Date(this.pickerStartDate.setMonth(this.pickerStartDate.getMonth() + 1));
+				this.pickerEndDate = new Date(this.pickerEndDate.setMonth(this.pickerEndDate.getMonth() + 1));
+			},
+
+			applyDateRange() {
+				// Apply the selected range to filters
+				if (this.selectedStartDate && this.selectedEndDate) {
+					this.fetchMasterData();
+				}
+				this.showDatePicker = false;
+				document.body.classList.remove('date-picker-open');
+			},
+			cancelDatePicker() {
+				this.showDatePicker = false;
+				document.body.classList.remove('date-picker-open');
+			},
+			handleEscapeKey(event) {
+				if (event.key === 'Escape' && this.showDatePicker) this.cancelDatePicker();
+			},
+			handleWindowResize() {
+				const width = window.innerWidth;
+				if (width >= 1024) {
+					this.isSidebarCollapsed = false;
+					this.mobileShow = false;
+				} else if (width >= 769) {
+					this.isSidebarCollapsed = true;
+					this.mobileShow = false;
+				}
+			},
+
+			handleClickOutsideDatePicker(event) {
+				// This method is for handling clicks outside the date picker trigger or popup
+				// Note: For the overlay modal, @click.self already handles much of this.
+				if (this.showDatePicker && 
+					!event.target.closest('.date-range-wrapper') && 
+					!event.target.closest('.date-range-modal')) {
+					// Only close if it's not a modal (e.g. if it was a dropdown)
+					// But since it's an overlay, we'll keep this as a safety.
+				}
+			},
+
+			// ===== CHARTS & VISUALIZATION (Lazy Loading) =====
+			async loadChartJS() {
+				if (typeof Chart === 'undefined' && this.currentView === 'dashboard') {
+					await new Promise((resolve) => {
+						const script = document.createElement('script');
+						script.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js';
+						script.onload = resolve;
+						document.head.appendChild(script);
+					});
+					this.safeRenderCharts();
+				} else if (this.currentView === 'dashboard') {
+					this.safeRenderCharts();
+				}
+			},
+
+			safeDestroyCharts() {
+				const charts = ['statusChart', 'platformChart', 'editorChart'];
+				charts.forEach(chartName => {
+					if (this[chartName]) {
+						this[chartName].destroy();
+						this[chartName] = null;
+					}
+				});
+			},
+			
+			safeRenderCharts() {
+				// Only render charts if on dashboard and data exists
+				if (this.currentView !== 'dashboard' || this.chartsRendering) return;
+				
+				this.chartsRendering = true;
+				
+				// Use debounce to prevent multiple renders
+				clearTimeout(this.chartRenderTimeout);
+				this.chartRenderTimeout = setTimeout(() => {
+					this.renderDashboardCharts();
+					this.chartsRendering = false;
+				}, 500);
+			},
+			
+			renderDashboardCharts() {
+				if (typeof Chart === 'undefined') return;
+				
+				// Destroy existing charts first
+				this.safeDestroyCharts();
+				
+				const isDark = this.isDarkMode;
+				const textColor = isDark ? '#f5f5f4' : '#374151';
+				const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+				
+				// Create new charts
+				const ctx1 = document.getElementById('chartType1');
+				if (ctx1) {
+					this.statusChart = new Chart(ctx1.getContext('2d'), {
+						type: 'line',
+						data: {
+							labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+							datasets: [{
+								label: 'Revenue',
+								data: [12000, 19000, 15000, 25000, 22000, 30000],
+								borderColor: '#6366F1',
+								backgroundColor: 'rgba(99, 102, 241, 0.1)',
+								fill: true,
+								tension: 0.4
+							}]
+						},
+						options: {
+							responsive: true,
+							maintainAspectRatio: false,
+							plugins: { legend: { display: false } },
+							scales: {
+								x: { ticks: { color: textColor }, grid: { color: gridColor } },
+								y: { ticks: { color: textColor }, grid: { color: gridColor } }
+							}
+						}
+					});
+				}
+				
+				const ctx2 = document.getElementById('chartType2');
+				if (ctx2) {
+					this.platformChart = new Chart(ctx2.getContext('2d'), {
+						type: 'bar',
+						data: {
+							labels: ['Instagram', 'TikTok', 'YouTube', 'Facebook'],
+							datasets: [{
+								label: 'Content',
+								data: [65, 59, 80, 81],
+								backgroundColor: '#10B981'
+							}]
+						},
+						options: {
+							responsive: true,
+							maintainAspectRatio: false,
+							plugins: { legend: { display: false } },
+							scales: {
+								x: { ticks: { color: textColor }, grid: { color: gridColor } },
+								y: { ticks: { color: textColor }, grid: { color: gridColor } }
+							}
+						}
+					});
+				}
+
+				const ctx3 = document.getElementById('chartType3');
+				if (ctx3) {
+					this.editorChart = new Chart(ctx3.getContext('2d'), {
+						type: 'doughnut',
+						data: {
+							labels: ['Done', 'Scheduled', 'Editing', 'Draft'],
+							datasets: [{
+								data: [300, 50, 100, 80],
+								backgroundColor: ['#10B981', '#F59E0B', '#6366F1', '#94A3B8'],
+								borderColor: isDark ? '#000' : '#fff'
+							}]
+						},
+						options: {
+							responsive: true,
+							maintainAspectRatio: false,
+							plugins: {
+								legend: {
+									position: 'bottom',
+									labels: { color: textColor }
+								}
+							}
+						}
+					});
+				}
+			},
+
+			// ===== MASTER PLAN CRUD =====
+			openNewModal() {
+				this.isEditing = false;
+				this.isIdeationMode = (this.currentView === 'ideation');
+				this.form = {
+					ID: null,
+					Judul: '',
+					Format_Konten: '',
+					Platforms: '',
+					Colab: '',
+					Editor: '',
+					Skrip: '',
+					Caption: '',
+					Status: 'NOT STARTED',
+					Tanggal_Rencana: new Date().toISOString().split('T')[0],
+					Link_Drive: '',
+					Distribution_Meta: '{}'
+				};
+				this.metaDetails = {};
+				this.errors = {};
+				this.showModal = true;
+			},
+			handleEdit(item) {
+				this.isEditing = true;
+				this.form = { ...item };
+				this.errors = {};
+
+				try {
+					this.metaDetails = item.Distribution_Meta ? JSON.parse(item.Distribution_Meta) : {};
+				} catch (e) {
+					this.metaDetails = {};
+				}
+
+				this.showModal = true;
+			},
+			handleDelete(item) {
+				this.isLoading = true;
+				google.script.run
+					.withSuccessHandler(res => {
+						this.isLoading = false;
+						if (res && res.success) {
+							this.fetchMasterData();
+							this.notify('success', 'Deleted', 'Item deleted successfully');
+						} else {
+							this.notify('error', 'Error', res ? res.message : 'Unknown error from server');
+						}
+					})
+					.withFailureHandler(err => {
+						this.isLoading = false;
+						this.notify('error', 'Error', err.message);
+					})
+					.deleteMasterPlan(item.ID);
+			},
+			closeModal() {
+				this.showModal = false;
+				this.errors = {};
+			},
+			saveForm() {
+				this.errors = {};
+				if (!this.form.Judul) this.errors.Judul = 'Judul is required';
+				if (Object.keys(this.errors).length > 0) return;
+
+				this.isSaving = true;
+				this.form.Distribution_Meta = JSON.stringify(this.metaDetails);
+
+				google.script.run
+					.withSuccessHandler(res => {
+						this.isSaving = false;
+						if (res && res.success) {
+							this.fetchMasterData();
+							this.notify('success', 'Saved', res.message);
+							this.closeModal();
+						} else {
+							this.notify('error', 'Error', res ? res.message : 'Unknown error from server');
+						}
+					})
+					.withFailureHandler(err => {
+						this.isSaving = false;
+						this.notify('error', 'Error', err.message);
+					})
+					.saveMasterPlan(this.form);
+			},
+			isChecked(serialized, val) {
+				if (!serialized) return false;
+				return serialized.split(', ').includes(val);
+			},
+			updateMultiSelect(target, field, val, event) {
+				let items = target[field] ? target[field].split(', ') : [];
+				if (event.target.checked) {
+					if (!items.includes(val)) items.push(val);
+				} else {
+					items = items.filter(i => i !== val);
+				}
+				target[field] = items.join(', ');
+			},
+			syncMetaDetails() {
+				const platforms = this.form.Platforms ? this.form.Platforms.split(', ') : [];
+				platforms.forEach(p => {
+					if (!this.metaDetails[p]) {
+						this.metaDetails[p] = { link: '', type: 'Regular', date: this.form.Tanggal_Rencana || '' };
+					}
+				});
+			},
+			fetchMasterData() {
+				this.isLoading = true;
+				console.log('Fetching master data...');
+
+				if (!window.google || !window.google.script || !window.google.script.run) {
+					this.isLoading = false;
+					this.notify('error', 'Script Error', 'Google Script API not available. Please check deployment.');
+					return;
+				}
+
+				google.script.run
+					.withSuccessHandler(res => {
+						this.isLoading = false;
+						console.log('Master data received:', res);
+
+						if (res === null || res === undefined) {
+							console.warn('Response is null/undefined');
+							this.masterData = [];
+							this.notify('warning', 'Data Not Found', 'No data returned from server. Trying fallback...');
+							this.tryFallbackMode();
+							return;
+						}
+
+						let rawData = [];
+						if (Array.isArray(res)) {
+							rawData = res;
+						} else if (res && res.success && Array.isArray(res.data)) {
+							rawData = res.data;
+						} else if (res && res.data && Array.isArray(res.data)) {
+							rawData = res.data;
+						} else if (res && typeof res === 'object' && !res.success) {
+							console.error('Server reported error:', res.message);
+							this.notify('error', 'Load Failed', res.message || 'Unknown server error');
+							this.tryFallbackMode();
+							return;
+						}
+
+						this.masterData = rawData;
+						this.sortMasterData();
+
+						if (this.masterData.length > 0) {
+							localStorage.setItem('masterDataCache', JSON.stringify(this.masterData));
+						} else {
+							this.notify('info', 'Empty Dataset', 'No master plan data found.');
+						}
+					})
+					.withFailureHandler(err => {
+						this.isLoading = false;
+						console.error('GAS Error:', err);
+						this.notify('error', 'Connection Error', err.message || 'Failed to fetch data');
+						this.tryFallbackMode();
+					})
+					.getData(CONFIG.SHEETS.MASTER);
+			},
+			tryFallbackMode() {
+				console.log('Attempting fallback mode (cache/demo)...');
+				const cachedData = localStorage.getItem('masterDataCache');
+				if (cachedData) {
+					try {
+						this.masterData = JSON.parse(cachedData);
+						this.notify('warning', 'Offline Mode', 'Loaded data from local cache.');
+						return;
+					} catch (e) {
+						console.error('Cache parse error:', e);
+					}
+				}
+
+				if (this.masterData.length === 0) {
+					this.masterData = [
+						{ ID: 'Demo-001', Judul: 'Sample Content 1', Format_Konten: 'Video', Editor: 'Sudana', Status: 'PUBLISHED', Tanggal_Rencana: new Date().toISOString() },
+						{ ID: 'Demo-002', Judul: 'Sample Content 2', Format_Konten: 'Carousel', Editor: 'Abi', Status: 'SCHEDULED', Tanggal_Rencana: new Date().toISOString() }
+					];
+				}
+			},
+			sortMasterData() {
+				if (!this.masterData || !Array.isArray(this.masterData)) return;
+				this.masterData.sort((a, b) => {
+					const dateA = a.Tanggal_Rencana ? new Date(a.Tanggal_Rencana) : new Date(0);
+					const dateB = b.Tanggal_Rencana ? new Date(b.Tanggal_Rencana) : new Date(0);
+					return dateB - dateA;
+				});
+			},
+			getStateBadgeClass(state) {
+				const s = (state || '').toUpperCase();
+				if (s === 'DONE' || s === 'PUBLISHED') return 'success';
+				if (s === 'IN PROGRESS' || s === 'EDITING') return 'primary';
+				if (s === 'PENDING' || s === 'REVISION') return 'danger';
+				if (s === 'SCHEDULE' || s === 'PLANNING') return 'warning';
+				return 'secondary';
+			},
+
+			// ===== PAGINATION =====
+			nextPage() {
+				if (this.currentPage < this.totalPages) this.currentPage++;
+			},
+			prevPage() {
+				if (this.currentPage > 1) this.currentPage--;
+			},
+
+			// ===== NOTIFICATIONS & DIALOGS =====
+			getNotificationIcon(type) {
+				const icons = {
+					'success': 'fas fa-check-circle',
+					'error': 'fas fa-exclamation-circle',
+					'warning': 'fas fa-exclamation-triangle'
+				};
+				return icons[type] || 'fas fa-info-circle';
+			},
+			getDialogIcon(type) {
+				const icons = {
+					'danger': 'fas fa-exclamation-circle',
+					'warning': 'fas fa-exclamation-triangle',
+					'success': 'fas fa-check-circle'
+				};
+				return icons[type] || 'fas fa-info-circle';
+			},
+			notify(type, title, message) {
+				this.triggerToast(message, title, type);
+			},
+			confirmDelete(item) {
+				this.confirmDialog = {
+					title: 'Delete Item',
+					message: 'Are you sure you want to delete this item? This action cannot be undone.',
+					type: 'danger',
+					confirmText: 'Delete',
+					cancelText: 'Cancel',
+					onConfirm: () => {
+						this.handleDelete(item);
+						this.closeConfirmDialog();
+					}
+				};
+				this.showConfirmDialog = true;
+			},
+			closeConfirmDialog() {
+				this.showConfirmDialog = false;
+			},
+
+			// ===== SETTINGS MANAGEMENT =====
+			fetchSettings() {
+				this.isLoading = true;
+				google.script.run
+					.withSuccessHandler(res => {
+						this.isLoading = false;
+						if (res && res.success) {
+							this.settings = res.data;
+						} else {
+							this.notify('error', 'Error', res ? res.message : 'Failed to fetch settings');
+						}
+					})
+					.withFailureHandler(err => {
+						this.isLoading = false;
+						this.notify('error', 'Server Error', err.message);
+					})
+					.getSettings();
+			},
+			addSetting(category) {
+				const val = this.newSettingInputs[category];
+				if (!val || !val.trim()) return;
+
+				const updatedItems = [...this.settings[category], val.trim()];
+				this.isLoading = true;
+
+				google.script.run
+					.withSuccessHandler(res => {
+						this.isLoading = false;
+						if (res && res.success) {
+							this.settings[category] = updatedItems;
+							this.newSettingInputs[category] = '';
+							this.notify('success', 'Success', `Item added to ${category}`);
+						} else {
+							this.notify('error', 'Error', res ? res.message : 'Unknown server error');
+						}
+					})
+					.withFailureHandler(err => {
+						this.isLoading = false;
+						this.notify('error', 'Server Error', err.message);
+					})
+					.updateSettings(category, updatedItems);
+			},
+			removeSettingConfirm(category, index) {
+				this.confirmDialog = {
+					title: 'Delete Setting Item',
+					message: 'Are you sure you want to delete this setting item?',
+					type: 'danger',
+					confirmText: 'Delete',
+					cancelText: 'Cancel',
+					onConfirm: () => {
+						this.removeSetting(category, index);
+						this.closeConfirmDialog();
+					}
+				};
+				this.showConfirmDialog = true;
+			},
+			removeSetting(category, index) {
+				const updatedItems = [...this.settings[category]];
+				updatedItems.splice(index, 1);
+				this.isLoading = true;
+
+				google.script.run
+					.withSuccessHandler(res => {
+						this.isLoading = false;
+						if (res && res.success) {
+							this.settings[category] = updatedItems;
+							this.notify('success', 'Success', `Item removed from ${category}`);
+						} else {
+							this.notify('error', 'Error', res ? res.message : 'Unknown server error');
+						}
+					})
+					.withFailureHandler(err => {
+						this.isLoading = false;
+						this.notify('error', 'Server Error', err.message);
+					})
+					.updateSettings(category, updatedItems);
+			},
+
+			// ===== DEPLOYMENT & CONFIG =====
+			checkDeploymentStatus() {
+				const isPreview = window.location.hostname.includes('script.google.com') ||
+					window.location.hostname.includes('googleusercontent.com');
+
+				if (!isPreview) {
+					this.showDeploymentWarning = !localStorage.getItem('webAppUrl');
+					this.deploymentStatus = 'external';
+				} else {
+					this.deploymentStatus = 'native';
+				}
+			},
+			saveWebAppUrl() {
+				if (this.webAppUrl && this.webAppUrl.includes('script.google.com')) {
+					localStorage.setItem('webAppUrl', this.webAppUrl);
+					if (this.webAppToken) localStorage.setItem('webAppToken', this.webAppToken);
+					this.notify('success', 'Config Saved', 'Web App extension configured. Refreshing...');
+					setTimeout(() => window.location.reload(), 1000);
+				} else {
+					this.notify('error', 'Invalid URL', 'Please enter a valid Google Apps Script Web App URL');
+				}
+			},
+			testWebAppConnection() {
+				if (!this.webAppUrl) {
+					this.notify('error', 'No URL', 'Please enter a Web App URL first');
+					return;
+				}
+
+				this.isLoading = true;
+				const token = this.webAppToken || localStorage.getItem('webAppToken') || 'RAHASIA_DAPUR_PONSEL';
+
+				fetch(this.webAppUrl, {
+					method: 'POST',
+					mode: 'cors',
+					headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+					body: JSON.stringify({
+						function: 'getSettings',
+						parameters: [],
+						token: token
+					})
+				})
+					.then(response => response.json())
+					.then(data => {
+						this.isLoading = false;
+						if (data && data.success) {
+							this.notify('success', 'Connection OK', 'Web App responded successfully!');
+							this.showDeploymentWarning = false;
+							if (this.webAppToken) localStorage.setItem('webAppToken', this.webAppToken);
+						} else {
+							this.notify('error', 'Auth/Connection Failed', (data && data.message) || 'Check your Security Token');
+						}
+					})
+					.catch(error => {
+						this.isLoading = false;
+						console.error('Test connection error:', error);
+						this.notify('error', 'CORS/Connection Error', 'Failed to reach Web App. Ensure "Who has access" is set to "Anyone".');
+					});
+			}
+		},
+
+		created() {
+			this.initTheme();
+			// Initialize date range variables
+			this.selectedStartDate = null;
+			this.selectedEndDate = null;
+			this.pickerStartDate = new Date();
+			this.pickerEndDate = new Date();
+
+			window.addEventListener('unhandledrejection', (event) => {
+				console.error('Unhandled promise rejection:', event.reason);
+				this.notify('error', 'JavaScript Error', event.reason?.message || 'Unknown error');
+			});
+
+			window.addEventListener('error', (event) => {
+				console.error('Global error:', event.error);
+			});
+		},
+
+		mounted() {
+			const staticLoader = document.getElementById('static-loader');
+			if (staticLoader) staticLoader.remove();
+			
+			this.checkDeploymentStatus();
+			this.fetchSettings();
+			this.fetchMasterData();
+			
+			// Initialize date range with default period
+			this.setQuickDate('period');
+
+			// Consolidated Click Listener
+			this.handleGlobalClick = (e) => {
+				// Searchable select & Form date picker cleanup
+				if (!e.target.closest('.searchable-select') && !e.target.closest('.date-picker-select')) {
+					this.openedDropdown = null;
+					this.showFormDatePicker = false;
+				}
+				// Global Date Picker (Filter) cleanup
+				this.handleClickOutsideDatePicker(e);
+			};
+
+			document.addEventListener('click', this.handleGlobalClick);
+			window.addEventListener('resize', this.handleWindowResize);
+			document.addEventListener('keydown', this.handleEscapeKey);
+			
+			if (this.currentView === 'dashboard') {
+				this.loadChartJS();
+			}
+		},
+
+		beforeUnmount() {
+			window.removeEventListener('resize', this.handleWindowResize);
+			document.removeEventListener('click', this.handleGlobalClick);
+			document.removeEventListener('keydown', this.handleEscapeKey);
+			document.body.classList.remove('date-picker-open');
+			
+			// Destroy charts
+			this.safeDestroyCharts();
+			
+			if (this.refreshInterval) {
+				clearInterval(this.refreshInterval);
+			}
+		},
+
+		watch: {
+			currentView() {
+				this.mobileShow = false;
+				if (this.currentView === 'dashboard') {
+					this.$nextTick(() => this.loadChartJS());
+				}
+				if (this.currentView === 'master') {
+					this.fetchMasterData();
+				}
+				if (this.currentView === 'settings') {
+					this.fetchSettings();
+				}
+			},
+			'form.Platforms': {
+				handler() {
+					this.syncMetaDetails();
+				},
+				deep: true
+			},
+			'form.Status': {
+				handler(newVal) {
+					if (newVal === 'SCHEDULE' || newVal === 'PUBLISHED') {
+						this.syncMetaDetails();
+					}
+				}
+			},
+			isDarkMode() {
+				if (this.currentView === 'dashboard') {
+					this.loadChartJS();
+				}
+			}
+		}
+	}).mount('#app');
+</script>

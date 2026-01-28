@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - PURA PURA PONSEL</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"/>
+    <!-- Tailwind Removed -->
+    <style>
+      /* Bootstrap Overrides for consistency */
+      .form-control:focus {
+        box-shadow: none;
+        border-color: var(--primary);
+      }
+    </style>
+    
+    <?!= include("Style"); ?>
+</head>
+<body>
+    <div id="app" v-cloak>
+        <!-- Dynamic Island Toast -->
+        <div class="toast-container">
+            <div class="dynamic-island" :class="{ 'show': toast.show }">
+                <div class="island-icon" :class="toast.type">
+                    <i class="fas" :class="{
+                        'fa-check': toast.type === 'success',
+                        'fa-exclamation-triangle': toast.type === 'error',
+                        'fa-info-circle': toast.type === 'info'
+                    }"></i>
+                </div>
+                <div class="island-content">
+                    <div class="island-title">{{ toast.title }}</div>
+                    <div class="island-message">{{ toast.message }}</div>
+                </div>
+            </div>
+        </div>
+        <!-- Sidebar Backdrop -->
+        <div class="sidebar-backdrop" :class="{ show: mobileShow }" @click="mobileShow = false"></div>
+
+        <!-- Sidebar -->
+        <aside class="sidebar" :class="{ 'mobile-show': mobileShow, 'collapsed': isSidebarCollapsed }">
+            <div class="sidebar-brand">
+                <div class="brand-logo">PP</div>
+                <div class="brand-text">
+                    <h6>PURA PURA</h6>
+                    <p>Ponsel</p>
+                </div>
+            </div>
+
+
+
+            <nav class="sidebar-menu">
+                <div v-for="(items, category) in groupedMenuItems" :key="category" class="menu-category">
+                    <label class="menu-category-label">{{ category }}</label>
+                    <ul class="menu-items">
+                        <li v-for="item in items" :key="item.id">
+                            <a href="#" class="menu-link" :class="{ active: currentView === item.id }" @click.prevent="setView(item.id)">
+                                <i :class="item.icon"></i>
+                                <span class="menu-text">{{ item.name }}</span>
+                                <span class="tooltip">{{ item.name }}</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </nav>
+
+            <!-- Sidebar Footer -->
+            <div class="sidebar-footer">
+                <button @click="isSidebarCollapsed = !isSidebarCollapsed" class="btn-collapse-toggle" 
+                        :title="isSidebarCollapsed ? 'Expand' : 'Collapse'">
+                    <i class="fas fa-chevron-left"></i>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content" :class="{ 'collapsed': isSidebarCollapsed }">
+            <!-- Topbar -->
+            <!-- Topbar -->
+            <header class="topbar" :class="{ 'collapsed': isSidebarCollapsed }">
+                <div class="topbar-left">
+                    <button class="toggle-sidebar" @click="mobileShow = !mobileShow">
+                        <i class="fas fa-bars"></i>
+                    </button>
+                    
+                    <div class="search-wrapper">
+                        <i class="fas fa-search"></i>
+                        <input type="text" class="search-input" v-model="filters.search" 
+                              placeholder="Search titles, editors...">
+                    </div>
+                </div>
+
+                <!-- Di dalam topbar-right -->
+                <div class="topbar-right">
+                    <!-- Date Range Display -->
+                    <div class="date-range-wrapper">
+                        <div class="date-range-display" :class="{ active: showDatePicker }" 
+                            @click="toggleDatePicker">
+                            <div class="date-range-label">
+                                <i class="fas fa-calendar-alt"></i>
+                                <span>Date Range:</span>
+                            </div>
+                            <div class="date-range-values">
+                                <span class="date-start">{{ formatDateDisplay(selectedStartDate) }}</span>
+                                <i class="fas fa-arrow-right text-xs mx-1"></i>
+                                <span class="date-end">{{ formatDateDisplay(selectedEndDate) }}</span>
+                            </div>
+                            <div class="date-range-actions">
+                                <button class="date-range-edit" title="Change date range">
+                                    <i class="fas fa-pencil-alt"></i>
+                                </button>
+                                <i class="fas fa-chevron-down transition-transform duration-200" 
+                                  :class="{ 'rotate-180': showDatePicker }"></i>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Quick Date Buttons (opsional, bisa disembunyikan di mobile) -->
+                    <div class="quick-date-buttons hidden md:flex">
+                        <button class="quick-date-btn" @click="setQuickDate('today')" 
+                                :class="{ active: isTodayRange }">
+                            Today
+                        </button>
+                        <button class="quick-date-btn" @click="setQuickDate('week')"
+                                :class="{ active: isThisWeekRange }">
+                            Week
+                        </button>
+                        <button class="quick-date-btn" @click="setQuickDate('period')"
+                                :class="{ active: isDefaultPeriod }">
+                            26-25
+                        </button>
+                    </div>
+
+                    <!-- Tombol lainnya -->
+                    <button class="action-btn" @click="toggleDarkMode">
+                        <i :class="isDarkMode ? 'fas fa-sun' : 'fas fa-moon'"></i>
+                    </button>
+                    <!-- ... rest of topbar buttons ... -->
+                </div>
+            </header>
+
+            <!-- Content -->
+            <div class="content-area">
+                <div class="page-header">
+                    <h1>{{ currentPageTitle }}</h1>
+                    <p>Manage your content and track performance</p>
+                </div>
+
+                <!-- Deployment Status Banner -->
+                <div v-if="showDeploymentWarning" class="alert alert-warning mb-3" style="background: #FEF3C7; border: 1px solid #F59E0B; padding: 15px; border-radius: 12px; margin-bottom: 2rem;">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div class="d-flex align-items-center">
+                            <i class="fas fa-exclamation-triangle me-3" style="font-size: 1.5rem; color: #D97706;"></i>
+                            <div>
+                                <strong style="color: #92400E; display: block; margin-bottom: 2px;">Web App Deployment Required</strong>
+                                <p class="mb-0 small" style="color: #B45309;">This dashboard needs to be deployed as a Web App for full functionality.</p>
+                            </div>
+                        </div>
+                        <button class="btn btn-sm btn-outline-dark" @click="showDeploymentGuide = !showDeploymentGuide">
+                            <i class="fas" :class="showDeploymentGuide ? 'fa-chevron-up' : 'fa-question-circle'"></i> {{ showDeploymentGuide ? 'Close Guide' : 'Guide' }}
+                        </button>
+                    </div>
+                    
+                        <div v-if="showDeploymentGuide" class="mt-4 p-4 rounded-xl shadow-inner border border-stone-100 dark:border-white/10">
+                            <h6 class="mb-3 font-bold text-stone-900 dark:text-stone-100"><i class="fas fa-list-ol me-2 text-primary"></i>Deployment Steps:</h6>
+                            <ol class="small text-stone-600 dark:text-stone-400 space-y-2 mb-4">
+                                <li>Open Google Apps Script editor</li>
+                                <li>Click <strong>Deploy > New Deployment</strong></li>
+                                <li>Select <strong>Web App</strong> as type</li>
+                                <li>Set "Execute as" to <strong>Me</strong></li>
+                                <li>Set "Who has access" to <strong>Anyone with Google account</strong></li>
+                                <li>Copy the Web App URL and paste it below:</li>
+                            </ol>
+                            
+                            <div class="mt-4 flex flex-col gap-3">
+                                <div class="flex flex-col gap-1">
+                                    <label class="text-[10px] font-bold text-muted dark:text-stone-400 uppercase">Deployed Web App URL</label>
+                                    <input type="text" v-model="webAppUrl" class="form-control" 
+                                           placeholder="https://script.google.com/macros/s/.../exec">
+                                </div>
+                                <div class="flex flex-col gap-1">
+                                    <label class="text-[10px] font-bold text-muted dark:text-stone-400 uppercase flex justify-between">
+                                        <span>Security Token</span>
+                                        <span class="text-primary cursor-pointer" @click="showTokenField = !showTokenField">
+                                            {{ showTokenField ? 'Hide' : 'Show' }}
+                                        </span>
+                                    </label>
+                                    <input :type="showTokenField ? 'text' : 'password'" v-model="webAppToken" class="form-control" 
+                                           placeholder="Default: RAHASIA_DAPUR_PONSEL">
+                                </div>
+                                <div class="flex gap-2">
+                                    <button class="btn btn-primary" @click="saveWebAppUrl">
+                                        <i class="fas fa-save me-2"></i>Save Config
+                                    </button>
+                                    <button class="btn btn-success" @click="testWebAppConnection" :disabled="isLoading">
+                                        <i class="fas fa-plug me-2"></i>Test Connection
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                </div>
+
+                <!-- Loading -->
+                <div v-if="isLoading" style="text-align: center; padding: var(--spacing-2xl) 0;">
+                    <div class="loading-spinner" style="margin: 0 auto var(--spacing-md);"></div>
+                    <p class="text-muted">Loading data...</p>
+                </div>
+
+                <!-- Dashboard -->
+                <div v-if="currentView === 'dashboard' && !isLoading">
+                    <!-- Stats -->
+                    <div class="stats-grid grid-5">
+                        <div class="stat-card" v-for="(stat, i) in dashboardStats" :key="'stat-' + i">
+                            <div class="stat-header">
+                                <div>
+                                    <div class="stat-title">{{ stat.title }}</div>
+                                    <div class="stat-value">{{ stat.value }}</div>
+                                </div>
+                                <div class="stat-icon">
+                                    <i :class="stat.icon"></i>
+                                </div>
+                            </div>
+                            <div class="stat-change" :class="stat.isPositive ? 'positive' : 'negative'">
+                                <i :class="stat.isPositive ? 'fas fa-arrow-up' : 'fas fa-arrow-down'"></i>
+                                <span>{{ stat.change }}%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Charts -->
+                    <div class="stats-grid grid-3">
+                        <div class="data-card">
+                            <div class="data-card-header">
+                                <h6>Revenue Trend</h6>
+                            </div>
+                            <div class="data-card-body">
+                                <div class="chart-container">
+                                    <canvas id="chartType1"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="data-card">
+                            <div class="data-card-header">
+                                <h6>Product Performance</h6>
+                            </div>
+                            <div class="data-card-body">
+                                <div class="chart-container">
+                                    <canvas id="chartType2"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="data-card">
+                            <div class="data-card-header">
+                                <h6>Market Share</h6>
+                            </div>
+                            <div class="data-card-body">
+                                <div class="chart-container">
+                                    <canvas id="chartType3"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Master Plan -->
+                <div v-if="currentView === 'master' && !isLoading">
+                    <div class="data-card">
+                        <div class="data-card-header">
+                            <h6>Master Plan</h6>
+                            <button class="btn btn-primary btn-sm" @click="openNewModal">
+                                <i class="fas fa-plus"></i> New
+                            </button>
+                        </div>
+                        <div class="data-card-body">
+                            <div style="overflow-x: auto;">
+                                <table class="modern-table">
+                                    <thead>
+                                        <tr>
+                                            <th>#</th>
+                                            <th>Title</th>
+                                            <th>Format</th>
+                                            <th>PJ</th>
+                                            <th>Status</th>
+                                            <th>Date</th>
+                                            <th style="text-align: right;">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-if="filteredMasterData.length === 0">
+                                            <td colspan="7">
+                                                <div class="empty-state">
+                                                    <div class="empty-state-icon"><i class="fas fa-inbox"></i></div>
+                                                    <h6>No data</h6>
+                                                    <p>Add your first master plan</p>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        <tr v-for="(item, idx) in paginatedMasterData" :key="'master-' + idx">
+                                            <td data-label="#">{{ (currentPage - 1) * itemsPerPage + idx + 1 }}</td>
+                                            <td data-label="Title"><strong>{{ item.Judul }}</strong></td>
+                                            <td data-label="Format"><span class="badge badge-primary text-proper">{{ (item.Format_Konten || '').toLowerCase() }}</span></td>
+                                            <td data-label="PJ" class="text-proper">{{ (item.Editor || '').toLowerCase() }}</td>
+                                            <td data-label="Status">
+                                                <span class="badge" :class="'badge-' + getStateBadgeClass(item.Status)">
+                                                    {{ item.Status }}
+                                                </span>
+                                            </td>
+                                            <td data-label="Date" class="text-muted">{{ formatDate(item.Tanggal_Rencana) }}</td>
+                                            <td data-label="Actions" style="text-align: right;">
+                                                <div class="d-flex gap-1 justify-content-end">
+                                                    <a v-if="item.Link_Drive" :href="item.Link_Drive" target="_blank" class="btn btn-action edit"><i class="fas fa-external-link-alt"></i></a>
+                                                    <button class="btn btn-action edit" @click="handleEdit(item)"><i class="fas fa-edit"></i></button>
+                                                    <button class="btn btn-action delete" @click="confirmDelete(item)"><i class="fas fa-trash"></i></button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                                <!-- Pagination -->
+                                <div v-if="filteredMasterData.length > itemsPerPage" class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top">
+                                    <div class="text-muted small">
+                                        Showing {{ (currentPage - 1) * itemsPerPage + 1 }} to 
+                                        {{ Math.min(currentPage * itemsPerPage, filteredMasterData.length) }} of 
+                                        {{ filteredMasterData.length }} entries
+                                    </div>
+                                    <div class="d-flex gap-1">
+                                        <button class="btn btn-outline-secondary btn-sm" 
+                                                @click="prevPage" 
+                                                :disabled="currentPage === 1">
+                                            <i class="fas fa-chevron-left"></i>
+                                        </button>
+                                        
+                                        <div class="d-flex gap-1">
+                                            <button v-for="page in totalPages" 
+                                                    :key="page"
+                                                    class="btn btn-sm" 
+                                                    :class="page === currentPage ? 'btn-primary' : 'btn-outline-secondary'"
+                                                    @click="currentPage = page">
+                                                {{ page }}
+                                            </button>
+                                        </div>
+                                        
+                                        <button class="btn btn-outline-secondary btn-sm" 
+                                                @click="nextPage" 
+                                                :disabled="currentPage === totalPages">
+                                            <i class="fas fa-chevron-right"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Settings View -->
+                <div v-if="currentView === 'settings' && !isLoading">
+                    <div class="stats-grid grid-3">
+                        <div v-for="(items, category) in settings" :key="category" class="data-card">
+                            <div class="data-card-header">
+                                <h6>{{ category.replace('_', ' ') }}</h6>
+                                <span class="badge badge-primary">{{ items.length }} items</span>
+                            </div>
+                            <div class="data-card-body">
+                                <div class="d-flex gap-2 mb-3">
+                                    <input type="text" class="form-control" v-model="newSettingInputs[category]" @keyup.enter="addSetting(category)" :placeholder="'Add ' + category.toLowerCase().replace('_', ' ')">
+                                    <button class="btn btn-primary" @click="addSetting(category)">
+                                        <i class="fas fa-plus"></i>
+                                    </button>
+                                </div>
+                                <div class="list-group">
+                                    <div v-for="(item, idx) in items" :key="idx" class="d-flex justify-content-between align-items-center p-2 border-bottom">
+                                        <span class="text-proper">{{ item.toLowerCase() }}</span>
+                                        <button class="btn btn-action delete" @click="removeSettingConfirm(category, idx)">
+                                            <i class="fas fa-times"></i>
+                                        </button>
+                                    </div>
+                                    <div v-if="items.length === 0" class="text-center py-4 text-muted">
+                                        <p class="mb-0 small">No items yet</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Coming Soon -->
+                <div v-if="currentView !== 'dashboard' && currentView !== 'master' && currentView !== 'settings' && !isLoading">
+                    <div class="data-card">
+                        <div class="data-card-body">
+                            <div class="empty-state">
+                                <div class="empty-state-icon"><i class="fas fa-rocket"></i></div>
+                                <h6>Coming Soon</h6>
+                                <p>{{ currentPageTitle }} is being developed</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Modal -->
+        <div class="modal-overlay" :class="{ show: showModal }" @click.self="closeModal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h6>{{ isEditing ? 'Edit Plan' : 'New Plan' }}</h6>
+                    <button class="modal-close" @click="closeModal">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="form-section">
+                        <!-- Title Section -->
+                        <div class="form-group">
+                            <label class="form-label required">
+                                {{ isIdeationMode ? 'Topik / Ide Utama' : 'Judul' }}
+                            </label>
+                            <div class="form-input-wrapper">
+                                <i class="fas fa-heading form-icon"></i>
+                                <input 
+                                    v-model="form.Judul" 
+                                    type="text"
+                                    class="form-control"
+                                    :placeholder="isIdeationMode ? 'e.g. Cara Bikin Konten Viral' : 'e.g., Tutorial CapCut'"
+                                    @keyup.enter="saveForm">
+                                <span v-if="errors.Judul" class="form-error">{{ errors.Judul }}</span>
+                            </div>
+                        </div>
+
+                        <!-- Link Drive -->
+                        <div class="form-group">
+                            <label class="form-label">Link Folder Drive (Materi/Raw)</label>
+                            <div class="form-input-wrapper">
+                                <i class="fab fa-google-drive form-icon"></i>
+                                <input 
+                                    v-model="form.Link_Drive" 
+                                    type="url"
+                                    class="form-control"
+                                    placeholder="https://drive.google.com/...">
+                            </div>
+                        </div>
+
+                        <!-- Two Column Grid -->
+                        <div class="form-row">
+                            <!-- Format Konten - Searchable -->
+                            <div class="form-group">
+                                <label class="form-label required">Format</label>
+                                <div class="searchable-select" ref="formatSelect">
+                                    <div class="select-input-wrapper" @click="toggleDropdown('format')">
+                                        <i class="fas fa-photo-video form-icon"></i>
+                                        <input 
+                                            v-model="searchQueries.format"
+                                            type="text"
+                                            class="form-control select-search-input"
+                                            placeholder="Search or select format..."
+                                            @focus="openDropdown('format')"
+                                            @input="filterOptions('format')">
+                                        <i class="fas fa-chevron-down form-icon-right"
+                                           :class="{ 'rotate-180': openedDropdown === 'format' }"></i>
+                                    </div>
+
+                                    <div v-if="openedDropdown === 'format'" class="select-dropdown">
+                                        <div class="select-option-group">
+                                            <div v-if="filteredOptions.format.length === 0" class="select-empty-state">
+                                                <i class="fas fa-search"></i>
+                                                <p>No results found</p>
+                                            </div>
+                                            <button 
+                                                v-for="option in filteredOptions.format" 
+                                                :key="option"
+                                                type="button"
+                                                class="select-option"
+                                                :class="{ 'selected': form.Format_Konten === option }"
+                                                @click="selectOption('format', option)">
+                                                <i class="fas fa-check select-checkmark"></i>
+                                                <span>{{ option }}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Status - Searchable -->
+                            <div class="form-group">
+                                <label class="form-label required">Status</label>
+                                <div class="searchable-select">
+                                    <div class="select-input-wrapper" @click="toggleDropdown('status')">
+                                        <i class="fas fa-tasks form-icon"></i>
+                                        <input 
+                                            v-model="searchQueries.status"
+                                            type="text"
+                                            class="form-control select-search-input"
+                                            placeholder="Search or select status..."
+                                            @focus="openDropdown('status')"
+                                            @input="filterOptions('status')">
+                                        <i class="fas fa-chevron-down form-icon-right"
+                                           :class="{ 'rotate-180': openedDropdown === 'status' }"></i>
+                                    </div>
+
+                                    <div v-if="openedDropdown === 'status'" class="select-dropdown">
+                                        <div class="select-option-group">
+                                            <div v-if="filteredOptions.status.length === 0" class="select-empty-state">
+                                                <i class="fas fa-search"></i>
+                                                <p>No results found</p>
+                                            </div>
+                                            <button 
+                                                v-for="option in filteredOptions.status" 
+                                                :key="option"
+                                                type="button"
+                                                class="select-option"
+                                                :class="{ 'selected': form.Status === option }"
+                                                @click="selectOption('status', option)">
+                                                <i class="fas fa-check select-checkmark"></i>
+                                                <span>{{ option }}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Date Picker Dropdown -->
+                        <div v-if="!isIdeationMode" class="form-group">
+                            <label class="form-label required">Tanggal Rencana</label>
+                            <div class="date-picker-select" ref="datePickerSelect">
+                                <div class="select-input-wrapper" @click="toggleFormDatePicker">
+                                    <i class="fas fa-calendar-alt form-icon"></i>
+                                    <input 
+                                        :value="form.Tanggal_Rencana ? formatFullDate(new Date(form.Tanggal_Rencana)) : 'Select date...'"
+                                        type="text"
+                                        class="form-control"
+                                        readonly
+                                        placeholder="Click to select date">
+                                    <i class="fas fa-chevron-down form-icon-right"
+                                       :class="{ 'rotate-180': showFormDatePicker }"></i>
+                                </div>
+
+                                <!-- Mini Calendar Dropdown -->
+                                <div v-if="showFormDatePicker" class="date-picker-dropdown">
+                                    <div class="date-picker-header">
+                                        <button @click="previousFormMonth" class="nav-btn">
+                                            <i class="fas fa-chevron-left"></i>
+                                        </button>
+                                        <div class="current-month">{{ formatMonthYear(formPickerDate) }}</div>
+                                        <button @click="nextFormMonth" class="nav-btn">
+                                            <i class="fas fa-chevron-right"></i>
+                                        </button>
+                                    </div>
+
+                                    <div class="date-picker-calendar">
+                                        <div class="weekday-row">
+                                            <div v-for="day in weekDays" :key="day" class="weekday">{{ day }}</div>
+                                        </div>
+                                        <div class="calendar-row" v-for="(week, idx) in getFormCalendarWeeks()" :key="idx">
+                                            <button 
+                                                v-for="day in week" 
+                                                :key="`${day.date}-${idx}`"
+                                                type="button"
+                                                class="calendar-date"
+                                                :class="{
+                                                    'other-month': !day.isCurrentMonth,
+                                                    'today': day.isToday,
+                                                    'selected': form.Tanggal_Rencana === day.dateStr
+                                                }"
+                                                @click="selectFormDate(day.dateStr)"
+                                                :disabled="!day.isCurrentMonth">
+                                                {{ day.day }}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div class="date-picker-footer">
+                                        <button class="btn btn-sm btn-outline-secondary" @click="clearFormDate">Clear</button>
+                                        <button class="btn btn-sm btn-primary" @click="closeFormDatePicker">Done</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Platforms Checkbox Group -->
+                        <div class="form-group">
+                            <label class="form-label">Platforms</label>
+                            <div class="form-checkbox-group">
+                                <label v-for="p in (settings.Platforms || [])" :key="p" class="form-checkbox">
+                                    <input 
+                                        type="checkbox" 
+                                        :value="p" 
+                                        :checked="isChecked(form.Platforms, p)"
+                                        @change="updateMultiSelect(form, 'Platforms', p, $event)">
+                                    <span>{{ p }}</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Colab (Non-Ideation) -->
+                        <div v-if="!isIdeationMode" class="form-group">
+                            <label class="form-label">Colab</label>
+                            <div class="form-checkbox-group">
+                                <label v-for="c in (settings.Colab || [])" :key="c" class="form-checkbox">
+                                    <input 
+                                        type="checkbox" 
+                                        :value="c" 
+                                        :checked="isChecked(form.Colab, c)"
+                                        @change="updateMultiSelect(form, 'Colab', c, $event)">
+                                    <span>{{ c }}</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Editor - Searchable -->
+                        <div v-if="!isIdeationMode" class="form-group">
+                            <label class="form-label required">Editor</label>
+                            <div class="searchable-select">
+                                <div class="select-input-wrapper" @click="toggleDropdown('editor')">
+                                    <i class="fas fa-user-edit form-icon"></i>
+                                    <input 
+                                        v-model="searchQueries.editor"
+                                        type="text"
+                                        class="form-control select-search-input"
+                                        placeholder="Search or select editor..."
+                                        @focus="openDropdown('editor')"
+                                        @input="filterOptions('editor')">
+                                    <i class="fas fa-chevron-down form-icon-right"
+                                       :class="{ 'rotate-180': openedDropdown === 'editor' }"></i>
+                                </div>
+
+                                <div v-if="openedDropdown === 'editor'" class="select-dropdown">
+                                    <div class="select-option-group">
+                                        <div v-if="filteredOptions.editor.length === 0" class="select-empty-state">
+                                            <i class="fas fa-search"></i>
+                                            <p>No results found</p>
+                                        </div>
+                                        <button 
+                                            v-for="option in filteredOptions.editor" 
+                                            :key="option"
+                                            type="button"
+                                            class="select-option"
+                                            :class="{ 'selected': form.Editor === option }"
+                                            @click="selectOption('editor', option)">
+                                            <i class="fas fa-check select-checkmark"></i>
+                                            <span>{{ option }}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Skrip Textarea -->
+                        <div class="form-group">
+                            <label class="form-label">
+                                {{ isIdeationMode ? 'Catatan / Referensi / Angle' : 'Skrip' }}
+                            </label>
+                            <textarea 
+                                v-model="form.Skrip" 
+                                class="form-control form-textarea"
+                                rows="3"
+                                :placeholder="isIdeationMode ? 'Catat ide atau referensi...' : 'Tulis skrip konten...'">
+                            </textarea>
+                        </div>
+
+                        <!-- Caption Textarea (Non-Ideation) -->
+                        <div v-if="!isIdeationMode" class="form-group">
+                            <label class="form-label">Caption</label>
+                            <textarea 
+                                v-model="form.Caption" 
+                                class="form-control form-textarea"
+                                rows="3"
+                                placeholder="Tulis caption untuk post...">
+                            </textarea>
+                        </div>
+
+                        <!-- Distribution Details Section -->
+                        <div v-if="(form.Status || '').toUpperCase() === 'SCHEDULE' || (form.Status || '').toUpperCase() === 'PUBLISHED'"
+                            class="form-section-distribution">
+                            <div class="distribution-header">
+                                <i class="fas fa-share-nodes"></i>
+                                <h6>Distribution Details</h6>
+                            </div>
+
+                            <div v-for="plat in (form.Platforms ? form.Platforms.split(', ') : [])" 
+                                :key="plat"
+                                class="distribution-item">
+                                <div class="distribution-platform">
+                                    <i class="fas fa-circle-small"></i>
+                                    <span class="platform-name">{{ plat }}</span>
+                                </div>
+                                
+                                <div class="distribution-fields">
+                                    <div class="distribution-field link-field">
+                                        <label class="small-label">Link Post</label>
+                                        <input 
+                                            v-model="metaDetails[plat].link" 
+                                            type="url"
+                                            class="form-control form-control-sm"
+                                            placeholder="https://...">
+                                    </div>
+
+                                    <div class="distribution-field type-field">
+                                        <label class="small-label">Type</label>
+                                        <select v-model="metaDetails[plat].type" class="form-control form-control-sm">
+                                            <option value="Regular">Regular</option>
+                                            <option value="Colab">Colab</option>
+                                            <option value="Ad">Ad</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="distribution-field date-field">
+                                        <label class="small-label">Date</label>
+                                        <input 
+                                            v-model="metaDetails[plat].date"
+                                            type="date"
+                                            class="form-control form-control-sm">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @click="closeModal">
+                        <i class="fas fa-times me-2"></i>Cancel
+                    </button>
+                    <button class="btn btn-primary" @click="saveForm" :disabled="isSaving">
+                        <i v-if="!isSaving" :class="isEditing ? 'fas fa-edit me-2' : 'fas fa-plus me-2'"></i>
+                        <span v-if="!isSaving">{{ isEditing ? 'Update' : 'Create' }}</span>
+                        <span v-else class="loading-spinner"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Floating Date Range Picker Modal -->
+        <div class="date-range-overlay" :class="{ show: showDatePicker }" @click.self="cancelDatePicker">
+            <div class="date-range-modal" :class="{ show: showDatePicker }">
+                <!-- Header with Title and Quick Actions -->
+                <div class="date-range-header">
+                    <div class="header-content">
+                        <h3 class="header-title">Select Date Range</h3>
+                        <p class="header-subtitle">Choose a preset or select custom dates</p>
+                    </div>
+                </div>
+
+                <!-- Quick Date Presets -->
+                <div class="date-range-quick-section">
+                    <div class="quick-buttons-grid">
+                        <button class="quick-action-btn" @click="setQuickDate('today')" 
+                                :class="{ active: isTodayRange }">
+                            <i class="fas fa-calendar-day"></i>
+                            <span>Today</span>
+                        </button>
+                        <button class="quick-action-btn" @click="setQuickDate('week')"
+                                :class="{ active: isThisWeekRange }">
+                            <i class="fas fa-calendar-week"></i>
+                            <span>This Week</span>
+                        </button>
+                        <button class="quick-action-btn" @click="setQuickDate('month')"
+                                :class="{ active: isThisMonthRange }">
+                            <i class="fas fa-calendar-alt"></i>
+                            <span>This Month</span>
+                        </button>
+                        <button class="quick-action-btn" @click="setQuickDate('period')"
+                                :class="{ active: isDefaultPeriod }">
+                            <i class="fas fa-exchange-alt"></i>
+                            <span>26-25 Period</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Selected Range Display -->
+                <div class="date-range-selection-display" :class="{ 'has-selection': selectedStartDate && selectedEndDate }">
+                    <div class="selection-header">
+                        <span class="selection-label">Selected Range</span>
+                        <span v-if="selectedStartDate && selectedEndDate" class="selection-duration">
+                            {{ calculateDayDifference(selectedStartDate, selectedEndDate) }} days
+                        </span>
+                    </div>
+                    <div class="selection-dates">
+                        <div class="date-box start" :class="{ 'active': selectedStartDate }">
+                            <div class="date-label">From</div>
+                            <div class="date-value">{{ selectedStartDate ? formatFullDate(selectedStartDate) : 'Select start date' }}</div>
+                        </div>
+                        <div class="date-separator">
+                            <i class="fas fa-arrow-right"></i>
+                        </div>
+                        <div class="date-box end" :class="{ 'active': selectedEndDate }">
+                            <div class="date-label">To</div>
+                            <div class="date-value">{{ selectedEndDate ? formatFullDate(selectedEndDate) : 'Select end date' }}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Calendar Navigation yang lebih clear -->
+                <div class="date-range-calendar-nav">
+                    <button @click="previousMonth" class="nav-btn prev" title="Previous month">
+                        <i class="fas fa-chevron-left"></i>
+                    </button>
+                    
+                    <div class="calendar-month-display">
+                        <div class="month-year active">{{ formatMonthYear(pickerStartDate) }}</div>
+                        <div class="month-separator">
+                            <i class="fas fa-arrows-alt-h text-stone-400"></i>
+                        </div>
+                        <div class="month-year">{{ formatMonthYear(pickerEndDate) }}</div>
+                    </div>
+                    
+                    <button @click="nextMonth" class="nav-btn next" title="Next month">
+                        <i class="fas fa-chevron-right"></i>
+                    </button>
+                </div>
+
+                <!-- Dual Calendar yang lebih rapi -->
+                <div class="date-range-calendars">
+                    <!-- Calendar 1 - dengan highlight bulan yang berbeda -->
+                    <div class="calendar-container" :class="{ 'current-month': isCurrentMonth(pickerStartDate) }">
+                        <div class="calendar-header">
+                            <h4>{{ formatMonthYear(pickerStartDate) }}</h4>
+                            <span v-if="isCurrentMonth(pickerStartDate)" class="current-badge">Current</span>
+                        </div>
+                        <div class="calendar-grid">
+                            <div v-for="dayName in weekDays" :key="dayName" class="weekday" :class="{ sun: dayName === 'Sun' }">{{ dayName }}</div>
+                            <div v-for="(day, dIdx) in getCalendarDays(pickerStartDate)" 
+                                 :key="dIdx" 
+                                 class="calendar-day"
+                                 :class="{ 
+                                     'other-month': !day.isCurrentMonth, 
+                                     'today': day.isToday,
+                                     'selected': isDateEqual(day.date, selectedStartDate) || isDateEqual(day.date, selectedEndDate),
+                                     'range-start': isDateEqual(day.date, selectedStartDate),
+                                     'range-end': isDateEqual(day.date, selectedEndDate),
+                                     'in-range': isDateInRange(day.date)
+                                 }"
+                                 @click="handleDateClick(day.date)">
+                                {{ day.day }}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Calendar 2 -->
+                    <div class="calendar-container" :class="{ 'current-month': isCurrentMonth(pickerEndDate) }">
+                        <div class="calendar-header">
+                            <h4>{{ formatMonthYear(pickerEndDate) }}</h4>
+                            <span v-if="isCurrentMonth(pickerEndDate)" class="current-badge">Current</span>
+                        </div>
+                        <div class="calendar-grid">
+                            <div v-for="dayName in weekDays" :key="dayName" class="weekday" :class="{ sun: dayName === 'Sun' }">{{ dayName }}</div>
+                            <div v-for="(day, dIdx) in getCalendarDays(pickerEndDate)" 
+                                 :key="dIdx" 
+                                 class="calendar-day"
+                                 :class="{ 
+                                     'other-month': !day.isCurrentMonth, 
+                                     'today': day.isToday,
+                                     'selected': isDateEqual(day.date, selectedStartDate) || isDateEqual(day.date, selectedEndDate),
+                                     'range-start': isDateEqual(day.date, selectedStartDate),
+                                     'range-end': isDateEqual(day.date, selectedEndDate),
+                                     'in-range': isDateInRange(day.date)
+                                 }"
+                                 @click="handleDateClick(day.date)">
+                                {{ day.day }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Footer dengan action yang jelas -->
+                <div class="date-range-footer">
+                    <div class="footer-actions-left">
+                        <button class="btn btn-sm btn-outline-stone" @click="resetDateRange">
+                            <i class="fas fa-redo"></i> Reset
+                        </button>
+                    </div>
+                    <div class="footer-actions-right">
+                        <button class="btn btn-outline-secondary" @click="cancelDatePicker">
+                            Cancel
+                        </button>
+                        <button class="btn btn-primary" @click="applyDateRange" 
+                                :disabled="!selectedStartDate || !selectedEndDate">
+                            <i class="fas fa-check-circle"></i> Apply Range
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Confirmation Dialog -->
+        <div class="dialog-overlay" :class="{ show: showConfirmDialog }" @click.self="closeConfirmDialog">
+            <div class="dialog-content">
+                <div class="dialog-header">
+                    <div class="dialog-icon" :class="confirmDialog.type">
+                        <i :class="getDialogIcon(confirmDialog.type)"></i>
+                    </div>
+                    <h6>{{ confirmDialog.title }}</h6>
+                    <p>{{ confirmDialog.message }}</p>
+                </div>
+                <div class="dialog-footer">
+                    <button class="btn btn-secondary" @click="closeConfirmDialog">{{ confirmDialog.cancelText }}</button>
+                    <button class="btn btn-primary" @click="confirmDialog.onConfirm">{{ confirmDialog.confirmText }}</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Notifications -->
+        <div class="notification-container">
+            <transition-group name="list">
+                <div v-for="notif in notifications" :key="notif.id" class="toast-notification" :class="notif.type">
+                    <div class="toast-icon">
+                        <i :class="getNotificationIcon(notif.type)"></i>
+                    </div>
+                    <div class="toast-content">
+                        <h6>{{ notif.title }}</h6>
+                        <p>{{ notif.message }}</p>
+                    </div>
+                </div>
+            </transition-group>
+        </div>
+    </div>
+    
+    <?!= include("JavaScript"); ?>
+</body>
+</html>
